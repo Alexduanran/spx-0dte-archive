@@ -2,7 +2,7 @@
   utc = datetime.utcnow()
 /home/runner/work/spx-0dte-archive/spx-0dte-archive/healthcheck.py:94: DeprecationWarning: datetime.datetime.utcfromtimestamp() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.fromtimestamp(timestamp, datetime.UTC).
   out.append(datetime.utcfromtimestamp(ts + off).strftime('%Y-%m-%d'))
-1-minute audit, 2026-11-02 → 2026-11-30  (20 sessions)
+1-minute audit, 2026-11-02 → 2026-12-01  (21 sessions)
 
   date        1m    5m   1h   GEX    1m state
   2026-11-02   391    79    8   1/27   ok
@@ -24,12 +24,13 @@
   2026-11-24   391    79    8   0/27   ok
   2026-11-25   391    79    8   0/27   ok
   2026-11-27   211    43    4   0/27   half day?
-  2026-11-30     —     —    —   0/27   MISSING
+  2026-11-30   391    79    8   0/27   ok
+  2026-12-01     —     —    —   0/27   MISSING
 
-GEX (informational — no historical source, so a gap here is already permanent): 102/540 slots, 19%
-  sessions with no gamma at all: 2026-11-09, 2026-11-16, 2026-11-20, 2026-11-23, 2026-11-24, 2026-11-25, 2026-11-27, 2026-11-30
+GEX (informational — no historical source, so a gap here is already permanent): 102/567 slots, 18%
+  sessions with no gamma at all: 2026-11-09, 2026-11-16, 2026-11-20, 2026-11-23, 2026-11-24, 2026-11-25, 2026-11-27, 2026-11-30, 2026-12-01
 
 plausible early closes (between 200 and 380 bars), not treated as faults: 2026-11-27
 
-FAIL: 1 session(s) missing or truncated at 1-minute: 2026-11-30
+FAIL: 1 session(s) missing or truncated at 1-minute: 2026-12-01
 These are still inside Yahoo's 30-day window, so `python3 fetch_spx_bars.py` should recover them.
