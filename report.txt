@@ -2,13 +2,9 @@
   utc = datetime.utcnow()
 /home/runner/work/spx-0dte-archive/spx-0dte-archive/healthcheck.py:94: DeprecationWarning: datetime.datetime.utcfromtimestamp() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.fromtimestamp(timestamp, datetime.UTC).
   out.append(datetime.utcfromtimestamp(ts + off).strftime('%Y-%m-%d'))
-1-minute audit, 2026-11-03 → 2026-12-03  (22 sessions)
+1-minute audit, 2026-11-09 → 2026-12-07  (20 sessions)
 
   date        1m    5m   1h   GEX    1m state
-  2026-11-03   391    79    8  11/27   ok
-  2026-11-04   391    79    8  10/27   ok
-  2026-11-05   391    79    8   9/27   ok
-  2026-11-06   391    79    8  13/27   ok
   2026-11-09   391    79    8   0/27   ok
   2026-11-10   391    79    8  10/27   ok
   2026-11-11   391    79    8  10/27   ok
@@ -26,12 +22,14 @@
   2026-11-30   391    79    8   0/27   ok
   2026-12-01   391    79    8   0/27   ok
   2026-12-02   391    79    8   0/27   ok
-  2026-12-03     —     —    —   0/27   MISSING
+  2026-12-03   391    79    8   0/27   ok
+  2026-12-04   391    79    8   0/27   ok
+  2026-12-07     —     —    —   0/27   MISSING
 
-GEX (informational — no historical source, so a gap here is already permanent): 101/594 slots, 17%
-  sessions with no gamma at all: 2026-11-09, 2026-11-16, 2026-11-20, 2026-11-23, 2026-11-24, 2026-11-25, 2026-11-27, 2026-11-30, 2026-12-01, 2026-12-02, 2026-12-03
+GEX (informational — no historical source, so a gap here is already permanent): 58/540 slots, 11%
+  sessions with no gamma at all: 2026-11-09, 2026-11-16, 2026-11-20, 2026-11-23, 2026-11-24, 2026-11-25, 2026-11-27, 2026-11-30, 2026-12-01, 2026-12-02, 2026-12-03, 2026-12-04, 2026-12-07
 
 plausible early closes (between 200 and 380 bars), not treated as faults: 2026-11-27
 
-FAIL: 1 session(s) missing or truncated at 1-minute: 2026-12-03
+FAIL: 1 session(s) missing or truncated at 1-minute: 2026-12-07
 These are still inside Yahoo's 30-day window, so `python3 fetch_spx_bars.py` should recover them.
