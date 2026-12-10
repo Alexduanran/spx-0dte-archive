@@ -1,0 +1,69 @@
+# Morning gamma-exposure poll, started by an EXTERNAL clock through workflow_dispatch.
+#
+# WHY THIS EXISTS. The three scheduled waves only need GitHub's `schedule` trigger to land
+# somewhere near their start, and since 2026-12-04 it has not: triggers on this repo have been
+# arriving 10+ hours late, i.e. after the close, so the morning has been missing entirely. The
+# waves' own comments already say the morning "needs a scheduler that actually fires on time".
+# This is that: an outside cron service POSTs to the workflow_dispatch API at a fixed ET time,
+# and a dispatch event is queued immediately rather than on a best-effort schedule.
+#
+# WHAT ONE DISPATCH DOES. Polls at the usual quarter-hour cadence (09:45 / 10:00 / ... — the loop
+# aligns to the clock, not to when the run started) until the `until` input, then exits. A
+# dispatch at ~09:40 ET with the default 11:30 covers 09:45 through 11:15. Dispatching before
+# 09:30 also catches the 09:30 slot; the loop just sleeps until then. The scheduled waves still
+# cover the afternoon whenever they do arrive.
+#
+# NOTHING NEW ABOUT DEDUP. This drives the same gex_session.py -> fetch_gex_poll.py path as the
+# waves, and fetch_gex_poll.py refuses any (date, time) already in gex/summary.csv before it
+# fetches. So this run overlapping a wave, or two dispatches landing together, writes each
+# quarter hour once. It owns its own concurrency group, like each wave does.
+#
+# SAFE AT ANY HOUR. Weekends, holidays and anything outside 09:25-16:05 ET are no-ops, and a
+# dispatch at or after `until` exits at once with nothing to commit — so a misfired external
+# cron costs a few seconds of runner time and writes nothing.
+#
+# The external caller needs a token with Actions: read and write on this repo, and nothing else.
+name: GEX poll (dispatched morning)
+
+on:
+  workflow_dispatch:
+    inputs:
+      until:
+        description: 'ET clock time to stop polling, HH:MM (no later than 16:10)'
+        required: false
+        default: '11:30'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gex-dispatch
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    # Same ceiling as the waves. The input is bounded to 16:10, and a 09:20 dispatch to 16:10
+    # would exceed 6h — so the timeout, not the input, is the hard bound; --commit pushes after
+    # every snapshot, so hitting it loses nothing already taken.
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Poll every 15 minutes until the cutoff
+        env:
+          UNTIL: ${{ inputs.until || '11:30' }}
+        run: |
+          # Validate before use: the input arrives from an outside caller.
+          if ! [[ "$UNTIL" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; then
+            echo "invalid until '$UNTIL' (want HH:MM)"; exit 1
+          fi
+          if [[ "$UNTIL" > "16:10" ]]; then
+            echo "until '$UNTIL' is past the session; capping at 16:10"; UNTIL=16:10
+          fi
+          python3 gex_session.py --until "$UNTIL" --commit
+
+      - name: Commit whatever was captured
+        if: always()
+        run: bash .github/commit-archive.sh 'gex segment dispatch'

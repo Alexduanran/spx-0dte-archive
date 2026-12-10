@@ -134,7 +134,7 @@ lows and closes match 1-minute exactly.
 
 ## Automation
 
-Three GitHub Actions workflows keep this current. They need no secrets: `GITHUB_TOKEN` with
+The GitHub Actions workflows below keep this current. They need no secrets: `GITHUB_TOKEN` with
 `contents: write` is enough to commit back to the repo.
 
 | Workflow | Cron (UTC) | Role |
@@ -143,6 +143,15 @@ Three GitHub Actions workflows keep this current. They need no secrets: `GITHUB_
 | `gex-2-midday.yml` | `30 13` + `30 14` | later start; polls to the close |
 | `gex-3-close.yml` | `45 15` + `45 16` | last start; polls to the close |
 | `bars-eod.yml` | `35 20` + `35 21` | after the close: intraday bars, daily series, features |
+| `gex-dispatch.yml` | none — `workflow_dispatch` from an external clock | morning gamma, quarter-hourly until `until` (default 11:30 ET) |
+
+**`gex-dispatch.yml` is the morning fix.** Since 2026-12-04 the scheduled triggers have arrived
+10+ hours late, after the close, so the waves captured nothing. A dispatch event is not subject
+to the scheduler's best-effort queue, so an outside cron service POSTs to
+`/repos/<owner>/spx-0dte-archive/actions/workflows/gex-dispatch.yml/dispatches` with
+`{"ref":"main","inputs":{"until":"11:30"}}` at a fixed ET time. It runs the same
+`gex_session.py` loop as the waves, so dedup, per-snapshot commits and the session guard are
+unchanged; a dispatch outside the session exits immediately without committing.
 
 **All three gamma waves run to the close and differ only in when they are scheduled to start.**
 Whichever one is handed a runner first covers the rest of the session; the later ones exist in
