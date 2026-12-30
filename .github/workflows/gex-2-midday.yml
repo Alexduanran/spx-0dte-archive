@@ -29,9 +29,11 @@
 name: GEX poll (wave 2 of 3)
 
 on:
-  schedule:
-    - cron: '30 13 * * 1-5'    # 09:30 ET under EDT — primary
-    - cron: '30 14 * * 1-5'    # an hour later — backup, in case the primary is dropped
+  # Schedule paused 2026-12-30: Cboe answers requests from GitHub with HTTP 403 and nothing
+  # has been saved since 2026-11-19, yet every run shows green. Uncomment to resume.
+  # schedule:
+  #   - cron: '30 13 * * 1-5'    # 09:30 ET under EDT — primary
+  #   - cron: '30 14 * * 1-5'    # an hour later — backup, in case the primary is dropped
   workflow_dispatch:
 
 permissions:
