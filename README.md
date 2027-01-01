@@ -24,7 +24,7 @@ XSP is one tenth of SPX; multiply these prices by 0.1 for XSP-quoted comparisons
 
 ```
 ├── fetch_spx_bars.py     intraday bar refresh (additive; --force to re-pull)
-├── fetch_daily.py        daily bars for ^GSPC / ^VIX / ^VIX9D (overwrites; never expires)
+├── fetch_daily.py        daily bars for ^GSPC / ^VIX / ^VIX9D (merged into the stored series)
 ├── fetch_gex_poll.py     one 0DTE gamma-exposure snapshot
 ├── gex_session.py        drives the poller on a quarter-hour cadence for half a session
 ├── build_features.py     turns the archive into features/daily.csv + features/intraday.csv
@@ -33,7 +33,7 @@ XSP is one tenth of SPX; multiply these prices by 0.1 for XSP-quoted comparisons
 ├── spx-5m/YYYY-MM-DD.csv 5-minute bars   ← the workhorse for opening-range / entry-timing work
 ├── spx-1h/YYYY-MM-DD.csv hourly bars     ← deep history, and the fallback for dates that have
 │                                           aged out of the finer windows
-├── daily/_raw_*.json     raw Yahoo daily payloads (^GSPC, ^VIX, ^VIX9D)
+├── daily/_raw_*.json     Yahoo daily series (^GSPC, ^VIX, ^VIX9D)
 ├── features/daily.csv    one row per date: EMA20/50, RSI14, ATR14, VIX, VIX9D/VIX, gap,
 │                         opening ranges, realised path length / trend efficiency
 ├── features/intraday.csv the same indicators computed on 5-minute bars, so an 11:15 reading
@@ -210,6 +210,7 @@ Run any of them by hand from the Actions tab (`workflow_dispatch`), or locally:
 ```bash
 python3 fetch_gex_poll.py --force   # snapshot right now, ignoring the session guard
 python3 fetch_spx_bars.py           # additive; --force to re-pull, --only 1m to fetch one tier
+python3 -B -m unittest              # offline tests of the fetchers
 python3 fetch_daily.py && python3 build_features.py
 ```
 
@@ -221,7 +222,9 @@ either discarding it (which would let `vix9d`, and the `vix9d_vix` term-structur
 die) or overwriting hundreds of good bars with it. **This makes the daily VIX9D series
 perishable in the same way gamma exposure is:** each day's value is only obtainable on that day.
 The post-close schedule is what makes it work, since by 16:35 ET the quote is the settled close.
-`^GSPC` and `^VIX` still return full history and are refreshed wholesale.
+
+`^GSPC` and `^VIX` are merged the same way. Yahoo still returns their full history, but it has
+dropped a recent session from the reply for a day or more (2026-12-22, for one).
 
 Everything runs on the standard library plus `curl`. DST is computed from the US rules directly
 rather than via `zoneinfo`, so the scripts work on old Python builds (3.7+) as well as modern

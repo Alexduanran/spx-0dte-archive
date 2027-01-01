@@ -3,13 +3,13 @@
 Pull daily bars for SPX and the VIX complex from Yahoo, for the daily-timeframe
 indicators (EMA/RSI/ATR) and the volatility term structure.
 
-Unlike the intraday archive, daily history does NOT expire — Yahoo serves years of it —
-so this simply overwrites on each run rather than accumulating per-date files.
+Unlike the intraday archive, daily history does not expire, so there are no per-date files:
+each run merges Yahoo's reply into one stored series per symbol.
 
   python3 fetch_daily.py            # 2y of ^GSPC, ^VIX, ^VIX9D
   python3 fetch_daily.py --range 5y
 
-Writes data/daily/_raw_<name>.json (raw Yahoo payloads). Run build_features.py afterwards
+Writes data/daily/_raw_<name>.json (Yahoo chart payloads, merged). Run build_features.py afterwards
 to turn them into data/features/daily.csv.
 
 ^VIX3M is deliberately not fetched: Yahoo returns a single stub bar for it. If a 3-month
@@ -18,13 +18,14 @@ vol series is ever needed, ^VXV is the older ticker worth trying.
 
 import argparse
 import json
-import subprocess
 import sys
 from pathlib import Path
 
+from fetch_spx_bars import FetchError, et_time, get_chart
+
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / 'daily'
-UA = 'Mozilla/5.0'
+FIELDS = ('open', 'high', 'low', 'close', 'volume')
 
 SERIES = [
     ('%5EGSPC', 'spx'),      # S&P 500 index
@@ -33,79 +34,46 @@ SERIES = [
 ]
 
 
+def bars(result):
+    """{ET date: (timestamp, {field: value})} for every bar that has a close."""
+    q = result['indicators']['quote'][0]
+    return {et_time(ts).strftime('%Y-%m-%d'): (ts, {f: q[f][i] for f in FIELDS if f in q})
+            for i, ts in enumerate(result.get('timestamp') or []) if q['close'][i] is not None}
+
+
 def fetch(symbol, name, rng):
-    url = (f'https://query1.finance.yahoo.com/v8/finance/chart/{symbol}'
-           f'?interval=1d&range={rng}')
-    r = subprocess.run(['curl', '-s', '-H', f'User-Agent: {UA}', url],
-                       capture_output=True, text=True, timeout=60)
-    if r.returncode != 0:
-        print(f'  {name}: curl failed ({r.returncode})')
-        return False
+    """
+    Fold Yahoo's reply into the stored series: its bars replace stored ones of the same ET date,
+    and stored dates it leaves out are kept.
+
+    Never a plain overwrite, because a reply is not always complete. Yahoo has at times dropped a
+    recent session from ^GSPC, ^VIX and ^VIX9D for a day or more (2026-08-28, 09-22 and 12-22
+    among them), which took that date out of features/daily.csv, and it once degraded ^VIX9D to a
+    live quote with no history at all. The post-close schedule is what makes a one-bar reply
+    usable: by 16:35 ET the quote is the settled close.
+    """
     try:
-        d = json.loads(r.stdout)
-        res = d['chart']['result'][0]
-        n = len(res['timestamp'])
-    except Exception as e:
-        print(f'  {name}: unparseable response ({e})')
+        new = get_chart(f'interval=1d&range={rng}', symbol)
+        got = bars(new)
+    except (FetchError, KeyError, IndexError, TypeError) as e:
+        print(f'  {name}: {e}')
         return False
-    OUT.mkdir(exist_ok=True)
     path = OUT / f'_raw_{name}.json'
+    stored = bars(json.loads(path.read_text())['chart']['result'][0]) if path.exists() else {}
+    if not got or (len(got) < 20 and not stored):
+        print(f'  {name}: only {len(got)} bars and nothing stored to merge into — skipped')
+        return False
 
-    if n < 20:
-        # A short response is not necessarily junk. Yahoo has degraded ^VIX9D to a live quote
-        # with no history — one bar, every time — and simply discarding it would let the series
-        # die quietly, taking vix9d_vix (the 9-day/30-day term structure, the vol measure that
-        # actually matters for 0DTE) with it. Overwriting 500 stored bars with one would be
-        # worse still. So fold the bar into what is already stored.
-        #
-        # This makes the daily VIX9D series perishable in the same way gamma exposure is: each
-        # day's value is only obtainable on that day. The post-close schedule is what makes it
-        # work — by 16:35 ET the quote is the settled close.
-        merged = merge_into(path, res, name)
-        if merged is None:
-            print(f'  {name}: only {n} bars and nothing stored to merge into — skipped')
-            return False
-        print(f'  {name}: {n} bar folded into stored series ({merged} total)')
-        return True
-
-    path.write_text(r.stdout)
-    print(f'  {name}: {n} bars')
+    merged = {**stored, **got}
+    days = sorted(merged)
+    new['timestamp'] = [merged[d][0] for d in days]
+    new['indicators'] = {'quote': [{f: [merged[d][1].get(f) for d in days] for f in FIELDS}]}
+    OUT.mkdir(exist_ok=True)
+    path.write_text(json.dumps({'chart': {'result': [new], 'error': None}}, separators=(',', ':')))
+    kept = [d for d in days if d not in got and d > min(got)]
+    print(f'  {name}: {len(got)} bars, {len(days)} stored'
+          + (f'; kept {", ".join(kept[-5:])}, missing from the reply' if kept else ''))
     return True
-
-
-def merge_into(path, res, name):
-    """
-    Add `res`'s bars to the stored payload, keyed by ET calendar date so a re-run the same day
-    replaces that day rather than duplicating it. Returns the new bar count, or None if there is
-    no stored payload to merge into.
-    """
-    if not path.exists():
-        return None
-    import datetime as dt
-
-    doc = json.loads(path.read_text())
-    old = doc['chart']['result'][0]
-    off = old['meta'].get('gmtoffset', 0)
-
-    def day(ts):
-        return dt.datetime.utcfromtimestamp(ts + off).strftime('%Y-%m-%d')
-
-    fields = [k for k in ('open', 'high', 'low', 'close', 'volume')
-              if k in old['indicators']['quote'][0]]
-    rows = {}
-    for src in (old, res):
-        q = src['indicators']['quote'][0]
-        for i, ts in enumerate(src['timestamp']):
-            if q['close'][i] is None:
-                continue
-            rows[day(ts)] = (ts, [q[f][i] for f in fields])
-
-    order = sorted(rows)
-    old['timestamp'] = [rows[d][0] for d in order]
-    for j, f in enumerate(fields):
-        old['indicators']['quote'][0][f] = [rows[d][1][j] for d in order]
-    path.write_text(json.dumps(doc))
-    return len(order)
 
 
 if __name__ == '__main__':
@@ -117,9 +85,8 @@ if __name__ == '__main__':
     got = sum(fetch(sym, name, a.range) for sym, name in SERIES)
     print('next: python3 data/build_features.py')
 
-    # Exit non-zero only if EVERY series failed. Yahoo intermittently answers ^VIX9D with a
-    # one-bar stub; the guard in fetch() already refuses to overwrite good data with it, so the
-    # previous copy stays valid and the cost is one stale vol column for a day. Treating that as
+    # Exit non-zero only if EVERY series failed: the stored copy of a failed one stays valid, and
+    # the cost is one stale column for a day. Treating a single failure as
     # fatal aborted the caller's chain and stopped build_features.py from running at all — the
     # feature tables sat two days stale (2026-08-24 against bars through 08-25) while both
     # post-close runs reported nothing worse than a red step.

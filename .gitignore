@@ -10,3 +10,6 @@ __pycache__/
 # which reads CBOE's public feed instead.
 NOTES.md
 fetch_gex.js
+
+# The health check's latest printout. Each run keeps its own copy as an artifact.
+report.txt

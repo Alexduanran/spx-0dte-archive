@@ -32,18 +32,14 @@ Exit 0 when every trading day in the window holds a plausible 1-minute session; 
 
 import argparse
 import csv
-import json
 import os
-import subprocess
 import sys
-import tempfile
-import time
-from datetime import datetime, timedelta
+from datetime import timedelta
+from pathlib import Path
+
+from fetch_spx_bars import FetchError, bars_in, et_now, et_time, get_chart
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-UA = 'Mozilla/5.0'
-DAILY = ('https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC'
-         '?interval=1d&range=3mo')
 
 # A full session is 391 one-minute bars; an early close (1pm) is about 211. Anything at or above
 # the half-day floor is plausible, so the two are separated rather than lumped into one threshold
@@ -56,62 +52,23 @@ HALF_DAY_MIN = 200
 GEX_SLOTS = 27
 
 
-def et_now():
-    """Current US/Eastern time, computed from the DST rules so no tz database is needed."""
-    utc = datetime.utcnow()
-    year = utc.year
-
-    def nth_dow(month, dow, n):
-        d = datetime(year, month, 1)
-        return d + timedelta(days=(dow - d.weekday()) % 7 + 7 * (n - 1))
-
-    start = nth_dow(3, 6, 2).replace(hour=7)
-    end = nth_dow(11, 6, 1).replace(hour=6)
-    return utc - timedelta(hours=4 if start <= utc < end else 5)
-
-
-def trading_days(attempts=3):
+def trading_days():
     """Dates Yahoo's daily ^GSPC series carries — i.e. the days a session actually happened."""
-    last = ''
-    for attempt in range(1, attempts + 1):
-        fd, path = tempfile.mkstemp(suffix='.json')
-        os.close(fd)
-        r = subprocess.run(['curl', '-sL', '--max-time', '60', '-w', '%{http_code}',
-                            '-H', 'User-Agent: ' + UA, DAILY, '-o', path],
-                           capture_output=True, text=True)
-        code = (r.stdout or '').strip() or '?'
-        try:
-            if r.returncode == 0:
-                with open(path) as f:
-                    doc = json.load(f)
-                res = doc['chart']['result'][0]
-                off = res['meta'].get('gmtoffset', 0)
-                q = res['indicators']['quote'][0]
-                out = []
-                for i, ts in enumerate(res['timestamp']):
-                    if q['close'][i] is None:
-                        continue
-                    out.append(datetime.utcfromtimestamp(ts + off).strftime('%Y-%m-%d'))
-                if out:
-                    return sorted(set(out))
-                last = 'HTTP %s, no dated bars' % code
-            else:
-                last = 'curl rc=%s HTTP %s' % (r.returncode, code)
-        except (ValueError, KeyError, IndexError) as exc:
-            last = 'HTTP %s, unparseable (%s)' % (code, exc)
-        finally:
-            os.unlink(path)
-        if attempt < attempts:
-            time.sleep(attempt * 5)
-    raise SystemExit('cannot establish the trading calendar: %s' % last)
+    try:
+        res = get_chart('interval=1d&range=3mo')
+    except FetchError as exc:
+        raise SystemExit('cannot establish the trading calendar: %s' % exc)
+    closes = res['indicators']['quote'][0]['close']
+    days = {et_time(t).strftime('%Y-%m-%d')
+            for t, c in zip(res.get('timestamp') or [], closes) if c is not None}
+    if not days:
+        raise SystemExit('cannot establish the trading calendar: no dated bars')
+    return sorted(days)
 
 
 def bar_count(res, date):
-    p = os.path.join(ROOT, 'spx-%s' % res, '%s.csv' % date)
-    if not os.path.exists(p):
-        return None
-    with open(p) as f:
-        return sum(1 for _ in f) - 1
+    p = Path(ROOT, 'spx-%s' % res, '%s.csv' % date)
+    return bars_in(p) if p.exists() else None
 
 
 def gex_counts():

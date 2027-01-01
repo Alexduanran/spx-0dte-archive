@@ -6,9 +6,10 @@ Why this exists: Yahoo only serves 5-minute bars for the last 60 calendar days.
 Anything older is simply gone. Bot positions get analysed months after the fact,
 so the bars have to be captured while they are still reachable and kept locally.
 
-The script is ADDITIVE by design — it never overwrites a date that already has a
-file, so days that have since aged out of Yahoo's window stay safe. Use --force
-to deliberately re-pull a date.
+The script is ADDITIVE by design — a stored date is only ever replaced by a copy of
+it with more bars, so days that have since aged out of Yahoo's window stay safe and a
+day that was saved half-finished repairs itself on the next run. Use --force to
+deliberately re-pull a date.
 
 Usage
   python3 fetch_spx_bars.py              # refresh 5m (60d) + 1h (730d)
@@ -56,7 +57,7 @@ def _nth_dow(year, month, dow, n):
 
 def et_time(epoch):
     """
-    Epoch seconds -> naive US/Eastern datetime.
+    Epoch seconds -> naive US/Eastern datetime. The one place this repo converts clocks.
 
     Written against the DST rules directly rather than zoneinfo/pytz so the script
     runs on the stock macOS python3 (3.7, no zoneinfo) as well as modern ones.
@@ -69,13 +70,18 @@ def et_time(epoch):
     return utc - timedelta(hours=4 if start <= utc < end else 5)
 
 
-class TransportError(RuntimeError):
-    """curl could not complete the request — a timeout or reset, not a refusal from Yahoo."""
+def et_now():
+    """Current US/Eastern time, naive."""
+    return et_time(time.time())
 
 
-def _get(query, soft=False, attempts=4):
+class FetchError(RuntimeError):
+    """Yahoo gave no usable answer: unreachable, unreadable, or a refusal nobody expected."""
+
+
+def get_chart(query, symbol=SYMBOL, soft=False, attempts=4):
     """
-    One Yahoo chart request, retried on transport failure.
+    One Yahoo chart request, retried when no usable answer arrives.
 
     A transport failure and a refusal from Yahoo are different things and callers must be able
     to tell them apart. `chart.error` means the request was out of range — for the 1-minute walk
@@ -83,9 +89,9 @@ def _get(query, soft=False, attempts=4):
     all about the data. Treating a timeout as "no more history" would truncate the archive
     silently, and treating it as fatal throws away the tiers that have not been fetched yet;
     unattended, one flaky request then costs a whole day of bars. So: refusal -> None when
-    `soft`, transport failure -> retried, then TransportError for the caller to handle.
+    `soft`, anything unusable -> retried, and FetchError for the caller to handle otherwise.
     """
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{SYMBOL}?{query}"
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?{query}"
     last = ""
     for attempt in range(1, attempts + 1):
         out = subprocess.run(
@@ -96,23 +102,21 @@ def _get(query, soft=False, attempts=4):
             last = "curl exit %d %s" % (out.returncode, out.stderr[:200].strip())
         else:
             try:
-                doc = json.loads(out.stdout)
-            except ValueError as exc:
-                last = "unparseable response (%s)" % exc
-            else:
-                err = doc.get("chart", {}).get("error")
-                if err:
+                chart = json.loads(out.stdout)["chart"]
+                if chart.get("error"):
                     if soft:
                         return None
-                    raise SystemExit("Yahoo rejected %s: %s" % (query, err))
-                return doc["chart"]["result"][0]
+                    raise FetchError("Yahoo rejected %s: %s" % (query, chart["error"]))
+                return chart["result"][0]
+            except (ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+                last = "unusable response (%r)" % exc
         if attempt < attempts:
             time.sleep(attempt * 5)
-    raise TransportError("%s after %d attempts: %s" % (query, attempts, last))
+    raise FetchError("%s after %d attempts: %s" % (query, attempts, last))
 
 
 def fetch(interval, rng):
-    return _get("interval=%s&range=%s" % (interval, rng))
+    return get_chart("interval=%s&range=%s" % (interval, rng))
 
 
 def fetch_1m_chunks():
@@ -132,27 +136,27 @@ def fetch_1m_chunks():
         if end <= floor:
             break
         try:
-            res = _get("interval=1m&period1=%d&period2=%d" % (max(start, floor), end),
-                       soft=True)
-        except TransportError as exc:
+            res = get_chart("interval=1m&period1=%d&period2=%d" % (max(start, floor), end),
+                            soft=True)
+        except FetchError as exc:
             # a chunk that would not load says nothing about the ones behind it — keep walking
             print("  1m chunk unreachable, skipping: %s" % exc)
             continue
         if res is None:
             break
         for date, rows in to_days(res).items():
-            # a window's trailing "current price" stub is a single bar — ignore it
-            if len(rows) > 100 or len(days.get(date, [])) < len(rows):
-                days.setdefault(date, rows)
-    return {d: r for d, r in days.items() if len(r) > 100}
+            # a run during the session cuts a day in two at the window edge, so join the parts
+            for row in rows:
+                days.setdefault(date, {}).setdefault(row[0], row)
+    # a window's trailing "current price" stub is a day of a single bar — ignore it
+    return {d: [r[t] for t in sorted(r)] for d, r in days.items() if len(r) > 100}
 
 
 def to_days(result):
     """Group bars by ET calendar date. Drops bars with a null close (holidays/halts)."""
-    ts = result["timestamp"]
     q = result["indicators"]["quote"][0]
     days = {}
-    for i, t in enumerate(ts):
+    for i, t in enumerate(result.get("timestamp") or []):      # absent when nothing traded
         if q["close"][i] is None:
             continue
         dt = et_time(t)
@@ -167,15 +171,20 @@ def to_days(result):
     return days
 
 
+def bars_in(path):
+    """Bars held in one stored day."""
+    with path.open() as fh:
+        return sum(1 for _ in fh) - 1
+
+
 def write_days(days, subdir, force):
     out_dir = ROOT / subdir
     out_dir.mkdir(parents=True, exist_ok=True)
-    # today's session is still filling in, so never let a partial copy of it stick
-    today = et_time(time.time()).strftime("%Y-%m-%d")
+    today = et_now().strftime("%Y-%m-%d")       # still filling in, so always refreshed
     written = skipped = 0
     for date, rows in sorted(days.items()):
         path = out_dir / f"{date}.csv"
-        if path.exists() and not force and date != today:
+        if path.exists() and not force and date != today and len(rows) <= bars_in(path):
             skipped += 1
             continue
         with path.open("w", newline="") as fh:
@@ -239,7 +248,7 @@ def main():
         attempted += 1
         try:
             days = fetch_1m_chunks() if rng == "chunked" else to_days(fetch(interval, rng))
-        except TransportError as exc:
+        except FetchError as exc:
             print(f"{label:>3}  unreachable: {exc}")
             failed.append(label)
             continue
