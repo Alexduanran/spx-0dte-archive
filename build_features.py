@@ -23,8 +23,9 @@ Everything here is computed from the local archive — no network. Re-run any ti
 
 import csv
 import json
-import os
 from pathlib import Path
+
+from fetch_spx_bars import et_time
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / 'features'
@@ -108,7 +109,6 @@ def load_yahoo(name):
     p = ROOT / 'daily' / f'_raw_{name}.json'
     if not p.exists():
         return {}
-    import datetime as dt
     d = json.load(p.open())['chart']['result'][0]
     q = d['indicators']['quote'][0]
     out = {}
@@ -116,8 +116,7 @@ def load_yahoo(name):
         c = q['close'][i]
         if c is None:
             continue
-        day = dt.datetime.utcfromtimestamp(ts + d['meta'].get('gmtoffset', 0)).strftime('%Y-%m-%d')
-        out[day] = (q['open'][i], q['high'][i], q['low'][i], c)
+        out[et_time(ts).strftime('%Y-%m-%d')] = (q['open'][i], q['high'][i], q['low'][i], c)
     return out
 
 

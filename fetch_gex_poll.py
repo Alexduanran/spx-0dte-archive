@@ -43,7 +43,8 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta
+
+from fetch_spx_bars import et_now            # other jobs import it from here
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 GEX = os.path.join(ROOT, 'gex')
@@ -64,18 +65,6 @@ US_HOLIDAYS_2026 = {
     '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31',
     '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24',
 }
-
-
-def et_now():
-    """Current US/Eastern time. Computed from the US DST rules so this needs no tz database."""
-    utc = datetime.utcnow()
-    year = utc.year
-    def nth_dow(month, dow, n):
-        d = datetime(year, month, 1)
-        return d + timedelta(days=(dow - d.weekday()) % 7 + 7 * (n - 1))
-    dst_start = nth_dow(3, 6, 2).replace(hour=7)    # 2nd Sunday in March, 07:00 UTC
-    dst_end = nth_dow(11, 6, 1).replace(hour=6)     # 1st Sunday in November, 06:00 UTC
-    return utc - timedelta(hours=4 if dst_start <= utc < dst_end else 5)
 
 
 def market_is_open(now):
